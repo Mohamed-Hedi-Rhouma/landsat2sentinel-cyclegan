@@ -10,6 +10,8 @@ import torch                                     # matmul precision
 from hydra.utils import instantiate              # build objects from the config
 from omegaconf import DictConfig                 # config type
 
+from cyclegan.callbacks.time_limit import SessionTimeUp
+
 logger = logging.getLogger(__name__)
 
 
@@ -45,7 +47,11 @@ def main(cfg: DictConfig):
         logger.info("resuming from %s", ckpt_path)
     else:
         logger.info("fresh run in %s", cfg.log_dir)
-    trainer.fit(module, datamodule, ckpt_path=ckpt_path)
+    try:
+        trainer.fit(module, datamodule, ckpt_path=ckpt_path)
+    except SessionTimeUp:                                       # last.ckpt saved mid-epoch, resume next session
+        logger.info("stopped by the session time limit, resume from last.ckpt in the next session")
+        return
 
     if cfg.get("run_test", False):                              # test tiles, once, with the best checkpoint
         trainer.test(module, datamodule, ckpt_path="best")

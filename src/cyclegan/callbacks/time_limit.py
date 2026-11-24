@@ -10,17 +10,22 @@ import pytorch_lightning as pl                   # callback base class
 logger = logging.getLogger(__name__)
 
 
-class SessionTimeLimit(pl.Callback):
-    """After max_hours of this session, save last.ckpt at the current step and stop training.
+class SessionTimeUp(Exception):
+    """Raised to end training right after last.ckpt is saved; caught in train.py."""
 
-    The clock starts when the callback is built, so every session gets the full budget;
-    nothing is stored in the checkpoint, unlike trainer.max_time.
+
+class SessionTimeLimit(pl.Callback):
+    """After max_hours of this session, save last.ckpt at the current step and end training at once.
+
+    The clock starts when the callback is built, so every session gets the full budget.
+    Ending with an exception skips the epoch end and the final validation, which would
+    otherwise save last.ckpt again as a finished epoch and skip the rest of that epoch.
     """
 
     def __init__(
         self,
         dirpath: str,                            # same folder as the model checkpoints
-        max_hours: float = 11.0,                
+        max_hours: float = 10.5,                 # kaggle stops a session at 12 h, saving the output takes time
     ):
         """Start the clock."""
         super().__init__()
@@ -33,10 +38,10 @@ class SessionTimeLimit(pl.Callback):
 
     def on_train_batch_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule, outputs, batch, batch_idx):
         """Check the clock after every training step."""
-        if trainer.should_stop or self.hours() < self.max_hours:
+        if self.hours() < self.max_hours:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         trainer.save_checkpoint(self.path)
-        logger.info("session limit %.1f h reached at step %d: saved %s, stopping", self.max_hours,
-                    trainer.global_step, self.path)
-        trainer.should_stop = True
+        logger.info("session limit %.1f h reached at epoch %d, batch %d (step %d): saved %s",
+                    self.max_hours, trainer.current_epoch, batch_idx + 1, trainer.global_step, self.path)
+        raise SessionTimeUp
