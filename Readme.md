@@ -76,11 +76,11 @@ Sentinel-2's own SCL cloud mask was tested first and rejected: it missed cloud e
 One class, used for both directions. The body works on the Landsat grid (128 × 128).
 
 ```
-G_L2S:  Landsat → conv → N × RRDB (+ long skip) → Up ×3 → conv → head   + bicubic ×3 of the input
-G_S2L:  Sentinel → Down ×3 → N × RRDB (+ long skip) → conv → head       + MTF-blurred ×3 downsampling of the input
+G_L2S:  Landsat → conv → N × RRDB (+ long skip) → Up ×3 → conv → head
+G_S2L:  Sentinel → Down ×3 → N × RRDB (+ long skip) → conv → head
 ```
 
-- **Residual output:** the network only learns the correction on top of the interpolated input. The head starts at zero, so training starts from the interpolated image.
+- **Direct output:** the network makes the whole output image.
 - **RRDB blocks** (ESRGAN): dense connections, residual scaling 0.2, no normalization layers (the reflectance level is kept), LeakyReLU 0.2.
 - **Up** = nearest upsampling + conv. **Down** = conv with kernel = stride = 3, one output pixel per Landsat pixel footprint.
 
@@ -146,8 +146,7 @@ src/cyclegan/
     stats.py                   script: normalization stats
     dataset.py                 CycleDataset
     datamodule.py              Batch, CycleDataModule
-    preview.py, check_mask.py  quick visual checks of the data and masks
-  model/
+    preview.py, check_mask.py  quick visual checks of the data and masks  model/
     blocks.py                  ConvBlock, DenseBlock, RRDB, Down, Up
     generator.py               Generator
     discriminator.py           MultiScaleDiscriminator, UNetDiscriminator

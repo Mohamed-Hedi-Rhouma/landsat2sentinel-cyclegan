@@ -4,7 +4,7 @@ callbacks:
     _target_: pytorch_lightning.callbacks.ModelCheckpoint
     dirpath: ${log_dir}/checkpoints
     filename: 'best'                      # fixed name, replaced by each new best
-    monitor: 'val/l2s_lpips'              # fake sentinel vs real sentinel of the same place
+    monitor: 'val/l2s_mae'               # fake sentinel vs real sentinel of the same place
     mode: 'min'
     save_top_k: 1                         # only the best
     save_last: true                       # last.ckpt, used to resume

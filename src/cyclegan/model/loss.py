@@ -13,7 +13,7 @@ from torch.nn import functional as F             # huber and l1
 from cyclegan.data.datamodule import Batch
 from cyclegan.data.dataset import load_stats
 from cyclegan.data.sensors import LANDSAT, SENTINEL
-from cyclegan.model.degradation import LANDSAT_MTF, downsample_mtf, fit_gain_offset, shrink_mask
+from cyclegan.model.degradation import LANDSAT_MTF, downsample_mtf, shrink_mask
 from cyclegan.model.lpips import MaskedLPIPSLoss
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ class CycleLoss(nn.Module):
         self.landsat_mtf = landsat_mtf
         self.factor = factor
 
-        # Normalization stats, to go back to reflectance for sam
+        # Normalization stats, to go back to reflectance (sam, consistency)
         for sensor in (LANDSAT, SENTINEL):
             loc, scale = load_stats(stats_dir, sensor)
             self.register_buffer(f"{sensor.name}_loc", loc.unsqueeze(0))          # 1 6 1 1
@@ -141,18 +141,26 @@ class CycleLoss(nn.Module):
         loc, scale = getattr(self, f"{sensor}_loc"), getattr(self, f"{sensor}_scale")
         return masked_mean(spectral_angle(pred * scale + loc, ref * scale + loc), mask)
 
+    def to_reflectance(self, x: torch.Tensor, sensor: str) -> torch.Tensor:
+        """Normalized values of one sensor back to surface reflectance."""
+        return x * getattr(self, f"{sensor}_scale") + getattr(self, f"{sensor}_loc")
+
+    def to_normalized(self, x: torch.Tensor, sensor: str) -> torch.Tensor:
+        """Surface reflectance to the normalized values of one sensor."""
+        return (x - getattr(self, f"{sensor}_loc")) / getattr(self, f"{sensor}_scale")
+
+    def landsat_view(self, sentinel: torch.Tensor) -> torch.Tensor:
+        """What landsat would record of a normalized sentinel image: mtf blur and decimation, landsat units."""
+        reflectance = downsample_mtf(self.to_reflectance(sentinel, SENTINEL.name), self.factor, self.landsat_mtf)
+        return self.to_normalized(reflectance, LANDSAT.name)
+
     def consistency_l2s(self, fake_s: torch.Tensor, landsat: torch.Tensor, mask_l: torch.Tensor) -> torch.Tensor:
-        """Fake sentinel seen by landsat vs real landsat, after a per-band gain and offset."""
-        landsat_view = downsample_mtf(fake_s, self.factor, self.landsat_mtf)
-        reference = fit_gain_offset(landsat, landsat_view, mask_l)         # landsat in fake-sentinel colours
-        return self.pixel_loss(landsat_view, reference, mask_l)
+        """Fake sentinel seen by landsat vs real landsat, compared directly: keeps the structure and the colour."""
+        return self.pixel_loss(self.landsat_view(fake_s), landsat, mask_l)
 
     def consistency_s2l(self, fake_l: torch.Tensor, sentinel: torch.Tensor, mask_s: torch.Tensor) -> torch.Tensor:
-        """Fake landsat vs real sentinel seen by landsat, after a per-band gain and offset."""
-        landsat_view = downsample_mtf(sentinel, self.factor, self.landsat_mtf)
-        mask = shrink_mask(mask_s, self.factor)
-        reference = fit_gain_offset(landsat_view, fake_l, mask)            # sentinel view in fake-landsat colours
-        return self.pixel_loss(fake_l, reference, mask)
+        """Fake landsat vs real sentinel seen by landsat, compared directly."""
+        return self.pixel_loss(fake_l, self.landsat_view(sentinel), shrink_mask(mask_s, self.factor))
 
     # -------------------------------------------------------------------------
     # GAN terms
