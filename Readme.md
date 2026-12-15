@@ -1,8 +1,12 @@
 # CycleGAN Landsat ↔ Sentinel-2
 
-Translate **Landsat 8/9 (30 m)** images into **Sentinel-2-like (10 m)** images, and back, without paired training data.
+Translate **Landsat 8/9 (30 m)** images into **Sentinel-2-like (10 m)** images, and back, without paired training data. The model is a CycleGAN with super-resolution generators (ESRGAN-style RRDB blocks).
 
-The task is treated as **super-resolution plus a radiometric correction**: fields, roads and rivers stay in place. What changes is the resolution (30 m → 10 m) and the reflectance values themselves, because the two sensors don't measure exactly the same values for the same ground (slightly different band widths, processing and acquisition conditions). The model is a CycleGAN whose generators are built like super-resolution networks (ESRGAN-style RRDB blocks).
+![Results, natural colour](docs/readme_results_rgb.png)
+
+![Results, false colour](docs/readme_results_nir.png)
+
+*Test areas, never seen in training: whole 9.9 km scenes. Left, the Landsat input; middle, the model output; right, the real Sentinel-2 image of the same day or one day apart. Top: natural colour (red, green, blue). Bottom: false colour (NIR, red, green), vegetation in red.*
 
 ---
 
@@ -101,10 +105,10 @@ Either can take a **high-pass** input (image minus its blur), so it judges detai
 | Cycle (Huber, δ = 0.1, or L1) | the round trip gives the input back | 10 |
 | LPIPS, per band, masked (VGG16) | the round trip keeps textures | 1 |
 | SAM, on reflectance | the round trip keeps band ratios | 0 (off) |
-| Consistency L2S | the fake Sentinel, blurred like Landsat (MTF 0.3) and downsampled, matches the real Landsat after a per-band gain/offset fit | 1 |
+| Consistency L2S | the fake Sentinel, blurred like Landsat (MTF 0.3) and downsampled, matches the real Landsat | 10 |
 | Consistency S2L | the fake Landsat matches the real Sentinel seen by Landsat | 0 (off) |
 
-The per-band gain/offset fit is detached: it absorbs the colour difference between the sensors, so the consistency loss only checks where things are, not their colour.
+The consistency L2S term compares reflectance directly, so it anchors both the structure and the colour of the fake Sentinel to the Landsat input.
 
 ### Training (`model/training_module.py`)
 
@@ -112,6 +116,7 @@ The per-band gain/offset fit is detached: it absorbs the colour difference betwe
 - **Image pool** of 50 past fakes for the discriminators (0 = off).
 - **Adam** at 1e-4 with betas (0.5, 0.999). The learning rate is constant, then decays linearly to 0 over the second half of training. Gradient norm is clipped at 1.
 - Steps with a non-finite loss are skipped and counted.
+- A session time limit (`callbacks/time_limit.py`) saves `last.ckpt` and stops cleanly before a fixed number of hours, for GPUs with session limits; the next run resumes from it.
 
 ### Validation and test
 
@@ -126,7 +131,7 @@ On the paired crops, for each direction (`l2s_*`, `s2l_*`):
 | `cycle_l`, `cycle_s` | round-trip error |
 
 - **Checkpoints:** `best.ckpt` (lowest `val/l2s_lpips`) and `last.ckpt`, both overwritten. A run restarts from `last.ckpt` automatically.
-- **Figures:** after each validation, 16 fixed val pairs from different AOIs, in 4 PNGs per composite (RGB, NIR, SWIR). Each row shows the input, the fake, the real target with its date gap, and an error map. Colour scales are fixed per row for the whole run, and masked pixels are magenta. The figures are also in TensorBoard.
+- **Figures:** after each validation, up to 16 fixed val pairs, one per AOI: at most 1 day apart, almost cloud-free, no snow, spread over the seasons. 4 pairs per PNG, for each composite (RGB, NIR, SWIR). Each pair shows the Landsat input, the bicubic upsampling, the fake Sentinel, the real Sentinel with its date gap and an error map, then the same columns zoomed on the centre. Masked pixels are magenta. The figures are also in TensorBoard.
 
 ---
 
@@ -146,17 +151,19 @@ src/cyclegan/
     stats.py                   script: normalization stats
     dataset.py                 CycleDataset
     datamodule.py              Batch, CycleDataModule
-    preview.py, check_mask.py  quick visual checks of the data and masks  model/
+    preview.py, check_mask.py  quick visual checks of the data and masks
+  model/
     blocks.py                  ConvBlock, DenseBlock, RRDB, Down, Up
     generator.py               Generator
     discriminator.py           MultiScaleDiscriminator, UNetDiscriminator
     degradation.py             MTF blur, mask resizing, gain/offset fit
-    lpips.py                   masked LPIPS (CESBIO)
+    lpips.py                   masked LPIPS
     loss.py                    CycleLoss
     image_pool.py              ImagePool
     training_module.py         CycleGANModule
   callbacks/
     visualization.py           TranslationFigures
+    time_limit.py              SessionTimeLimit
 ```
 
 ---
